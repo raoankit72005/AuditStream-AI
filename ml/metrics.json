@@ -1,0 +1,53 @@
+{
+  "cook.csv": "6af6ab71cae863a7f8fb75f486b97762f190731419f4c6a0865cae7058653197",
+  "cook_excluded": 304,
+  "cook": {
+    "rows": 445633,
+    "vendors": 30360,
+    "start": "2016-12-05",
+    "end": "2026-10-29"
+  },
+  "contracts2ml.feather": "e81c1f578d29159efa5bcb586086c010e7f3c31f3f25b963299ebe63556822f0",
+  "mxc11to22_base.feather": "4ab793f82ee780d5bd64ddcdc4301490cea0ff99ac4c09b969c686a7c9a62d83",
+  "mexico": {
+    "rows": 2308908,
+    "vendors": 259534,
+    "start": "2011-01-01",
+    "end": "2022-12-31"
+  },
+  "xgboost": {
+    "train": 1741595,
+    "validation": 163656,
+    "threshold": 0.1274440437555313,
+    "test": {
+      "rows": 403657,
+      "positive": 12922,
+      "prevalence": 0.03201232729768095,
+      "average_precision": 0.12320190188488508,
+      "roc_auc": 0.7046795182297126,
+      "alerts": 26519,
+      "precision": 0.12609826916550398,
+      "recall": 0.25878347005107566
+    },
+    "unseen_suppliers": {
+      "rows": 58171,
+      "positive": 137,
+      "prevalence": 0.0023551254061302024,
+      "average_precision": 0.007129903709188883,
+      "roc_auc": 0.6774994597931392,
+      "alerts": 470,
+      "precision": 0.02127659574468085,
+      "recall": 0.072992700729927
+    },
+    "example": 0.020473483949899673
+  },
+  "vae": {
+    "train": 290149,
+    "validation": 47255,
+    "threshold": 0.17307063937187195,
+    "test": 108229,
+    "alerts": 1237,
+    "alert_rate": 0.011429468996294894,
+    "example": 0.04267538711428642
+  }
+}

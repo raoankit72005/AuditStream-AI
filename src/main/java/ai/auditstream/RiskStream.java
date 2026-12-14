@@ -55,7 +55,32 @@ class RiskStream {
         }
     }
 
-    record Risk(float modelScore, int count60s, double amountRatio, long priorCount,
+    // Match the training cutoff: earlier calendar days only, including when a scan is backdated.
+    // Do not mix payment and invoice histories or use uploads that arrived after this event.
+    RiskModel.History history(UUID id) {
+        return db.queryForObject("""
+            WITH current_row AS (
+                SELECT e.*, i.issued, coalesce(i.issued,(e.created_at AT TIME ZONE 'UTC')::date) AS day
+                FROM events e LEFT JOIN invoices i ON i.event_id=e.id WHERE e.id=?
+            )
+            SELECT n, coalesce(c.amount / mean_amount,1) AS relative,
+                   coalesce(c.day-last_day,0) AS gap, coalesce(c.day-first_day,0) AS span,
+                   c.amount=trunc(c.amount) AS whole
+            FROM current_row c CROSS JOIN LATERAL (
+                SELECT count(*) n, avg(p.amount) mean_amount,
+                       max(coalesce(i.issued,(p.created_at AT TIME ZONE 'UTC')::date)) last_day,
+                       min(coalesce(i.issued,(p.created_at AT TIME ZONE 'UTC')::date)) first_day
+                FROM events p LEFT JOIN invoices i ON i.event_id=p.id
+                WHERE p.vendor_id=c.vendor_id AND p.currency=c.currency AND p.created_at<c.created_at
+                  AND (i.issued IS NULL)=(c.issued IS NULL)
+                  AND coalesce(i.issued,(p.created_at AT TIME ZONE 'UTC')::date)<c.day
+            ) h
+            """, (rs,n) -> new RiskModel.History(rs.getLong("n"),rs.getDouble("relative"),
+                    rs.getInt("gap"),rs.getInt("span"),rs.getBoolean("whole")), id);
+    }
+
+    record Risk(String modelVersion, float modelScore, float supplierThreshold, RiskModel.History modelInputs,
+                int count60s, double amountRatio, long priorCount,
                 RiskModel.Shap shapLogOdds, float vaeScore, float vaeThreshold,
                 List<String> flags, boolean needsReview, long inferenceMicros) {}
 
@@ -81,13 +106,14 @@ class RiskStream {
         int count = Integer.parseInt(parts[0]);
         double ratio = Double.parseDouble(parts[1]);
         long prior = Long.parseLong(parts[2]);
+        var history = history(id);
         long start = System.nanoTime();
-        var prediction = model.predict(count, ratio, prior);
+        var prediction = model.predict(history);
         long micros = (System.nanoTime() - start) / 1000;
-        float probability = prediction.probability();
+        float supplierScore = prediction.supplierScore();
         var flags = new ArrayList<String>();
         if (prediction.anomaly() > prediction.threshold()) flags.add("VAE_ANOMALY");
-        if (probability >= .7) flags.add("XGBOOST_HIGH_RISK");
+        if (supplierScore >= prediction.supplierThreshold()) flags.add("SUPPLIER_PROXY_ALERT");
         flags.addAll(db.queryForList("""
                 SELECT jsonb_array_elements_text(checks->'flags') FROM invoices WHERE event_id=?
                 """, String.class, id));
@@ -96,7 +122,8 @@ class RiskStream {
         if (Boolean.TRUE.equals(row.get("duplicate"))) flags.add("DUPLICATE_INVOICE_NUMBER");
         if ("INR".equals(row.get("currency")) && amount.compareTo(BigDecimal.valueOf(100000)) >= 0)
             flags.add("HIGH_VALUE_INR");
-        var risk = new Risk(probability, count, ratio, prior, prediction.shap(), prediction.anomaly(),
+        var risk = new Risk("mx-cook-v1", supplierScore, prediction.supplierThreshold(), history,
+                count, ratio, prior, prediction.shap(), prediction.anomaly(),
                 prediction.threshold(), flags, !flags.isEmpty(), micros);
         db.update("UPDATE events SET result=?::jsonb, scored_at=clock_timestamp() WHERE id=?",
                 json.writeValueAsString(risk), id);

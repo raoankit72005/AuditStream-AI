@@ -6,3 +6,6 @@ target/
 .venv/
 __pycache__/
 .DS_Store
+
+# Training sources and local feature cache
+realdata/

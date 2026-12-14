@@ -4,6 +4,7 @@ WORKDIR /build
 COPY pom.xml .
 COPY src src
 COPY demo demo
+COPY ml/metrics.json ml/metrics.json
 RUN mvn -B -ntp package
 
 FROM eclipse-temurin:21-jre

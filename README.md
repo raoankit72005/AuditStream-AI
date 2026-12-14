@@ -98,8 +98,8 @@ Amounts must be positive with at most two decimal places. Currency uses three up
 1. **Document intelligence** — PDFBox extracts text. Spring AI sends the invoice record's JSON schema to Qwen 2.5 7B via Ollama. Java validates the result. The application stores the PDF digest and extracted data, without retaining a copy of the PDF.
 2. **Retrieval** — nomic-embed-text creates 768-dimensional embeddings. PostgreSQL 16 combines pgvector cosine search (HNSW) with English full-text search (GIN). Reciprocal rank fusion sums 1/(60 + rank) across two top-12 lists and passes up to five sections to Qwen. The server validates one verdict per index and attaches the original source, section and text. A citation verifies the excerpt, while the interpretation still requires human review.
 3. **Delivery** — the database transaction writes the event with the invoice. A 200 ms poller publishes pending UUIDs to Kafka keyed by vendor. Outstanding rows become eligible again after 30 seconds. Consumers lock the event and skip completed IDs. Redis Lua updates a 60-second processing-time window and the previous running mean per normalized vendor and currency. Statistics expire after 30 idle days. Redis caches each feature snapshot for 24 hours to limit duplicate updates during retries. Redis loss or delayed retries beyond the TTL can change these statistics.
-4. **Scoring** — Java runs XGBoost and a PyTorch-trained VAE exported to ONNX. The three features are count in 60 seconds and amount relative to prior mean (both capped at 10 and divided by 10), plus a cold-start indicator. XGBoost scores of at least 0.70 trigger a flag. TreeSHAP contributions in `shapLogOdds` add to the baseline log-odds. Applying sigmoid to the sum reproduces `modelScore`. Positive values increase the model score. They are not percentage points.
-5. **Anomalies** — the VAE uses a one-dimensional Gaussian latent variable. Training samples via reparameterization. Inference uses the posterior mean, with squared reconstruction error plus 0.01 times KL to a standard normal. A score above the 99th percentile of separate synthetic validation negatives triggers VAE_ANOMALY. This score is not a probability. The system also checks five payments in 60 seconds, spikes of at least 4× the prior mean after three payments, duplicate numbers and INR totals of at least 100,000. The inference timer includes both models and SHAP, excluding queues and database operations.
+4. **Supplier screening** — XGBoost uses Mexican procurement records and retrospective sanction labels. The model scores a proxy for supplier risk. TreeSHAP decomposes its log-odds. It does not establish invoice fraud.
+5. **Anomaly detection** — a PyTorch VAE exported to ONNX scores unusual vendor history and amount patterns relative to Cook County payments. The app uses prior calendar days for both models. The Redis velocity and amount spike rules stay separate. The inference timer covers both models and SHAP.
 
 ## Build and test
 
@@ -116,24 +116,16 @@ docker rm -f audit-test-db audit-test-redis
 
 The integration test exercises HTTP requests, real PDF parsing, Tesseract OCR, scan confirmation, structured text and vision model calls against a stub, both retrieval paths, Kafka consumption, Redis features, embedded ONNX inference, and replay handling. Run the Compose demo separately to evaluate real model output.
 
-## Rebuild the demo models
+## Real-data models
 
-The bundled XGBoost JSON model, ONNX VAE and threshold run directly in Java. Python is only needed for retraining or the optional demo client. Use Python 3.11 or 3.12 in a virtual environment.
+The application loads the bundled XGBoost and ONNX models automatically. Existing installations can rebuild with `docker compose up -d --build`. Submit a new event to see `modelVersion=mx-cook-v1`. Identical files return the original saved result.
 
-```sh
-python -m pip install -r ml/requirements.txt
-python ml/train.py
-mvn test
-```
+| Model | Later-period result | Interpretation |
+| --- | --- | --- |
+| XGBoost | ROC AUC 0.705, precision 12.61%, recall 25.88% | Mexican supplier-sanction proxy. Precision drops to 2.13% for previously unseen suppliers. |
+| VAE | 1,237 alerts among 108,229 checks (1.14%) | Unlabeled payments. Fraud accuracy is unknown. |
 
-The trainer uses 16,000 synthetic training rows, 3,000 validation rows and 4,000 held-out test rows. Only training negatives are used to train the VAE. The script verifies SHAP additivity and compares PyTorch and ONNX anomaly scores. Rebuild the app after retraining. The bundled run produced the following synthetic results with 445 positive test examples.
-
-| Alert | Precision | Recall | False positive rate |
-| --- | ---: | ---: | ---: |
-| XGBoost | 87.54% | 55.28% | 0.98% |
-| VAE anomaly | 79.88% | 30.34% | 0.96% |
-
-The synthetic labels follow a formula involving the same features. These results provide a reproducibility check only. Evaluate on reviewed historical data using a time split and calibrate thresholds before making financial decisions.
+Read the [model card](ml/MODEL_CARD.md) for dataset links, split dates, feature formulas, limitations and retraining commands. [Training metrics](ml/metrics.json) include input fingerprints and thresholds. Review all flags manually.
 
 ## Deployment boundaries
 

@@ -59,7 +59,7 @@ select{width:100%;font:inherit;padding:10px}.line{display:flex;gap:6px;margin:8p
 <button type="button" class="light" id="newLine">Add item</button>
 <button>Confirm and audit</button>
 </form>
-<section id="result" hidden><h2>Audit response</h2><div id="summary"></div><p>Models use synthetic data. Review all findings manually.</p>
+<section id="result" hidden><h2>Audit response</h2><div id="summary"></div><p>New scores use Mexican procurement contracts and Cook County payments. Neither score establishes invoice fraud. Check the underlying documents before acting.</p>
 <details><summary>Full API response</summary><pre id="output"></pre></details></section>
 </main>
 <script>
@@ -219,7 +219,9 @@ function display(data){
     pair('Possible duplicates',c.duplicates.map(d=>d.number+' ('+(d.similarity*100).toFixed(1)+'% similarity)').join(', ')||'None flagged');
   }
   if(r){
-    pair('XGBoost score',r.modelScore.toFixed(4));
+    pair(r.modelVersion==='mx-cook-v1'?'Supplier sanction proxy · XGBoost':'Legacy synthetic score',
+         r.modelScore.toFixed(4)+(r.supplierThreshold!=null?' / threshold '+r.supplierThreshold.toFixed(4):''));
+    if(r.modelInputs)pair('Earlier records for this vendor and currency',r.modelInputs.earlierCount || 'None yet. History-based signals are limited.');
     if(r.vaeScore!=null)pair('VAE anomaly score',r.vaeScore.toFixed(4)+' / threshold '+r.vaeThreshold.toFixed(4));
     if(r.shapLogOdds)pair('TreeSHAP · log-odds',Object.entries(r.shapLogOdds).map(([k,v])=>k+' '+v.toFixed(3)).join(' · '));
     pair('Review flags',r.flags.join(', ')||'None');

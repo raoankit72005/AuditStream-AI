@@ -74,6 +74,23 @@ class PipelineTest {
         if (stub != null) stub.stop(0);
     }
 
+    @Test void historyUsesOnlyEarlierDaysAndSameCurrency(
+            @org.springframework.beans.factory.annotation.Autowired RiskStream stream,
+            @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate db) {
+        Long vendor = db.queryForObject("INSERT INTO vendors(name) VALUES (?) RETURNING id",
+                Long.class, UUID.randomUUID().toString());
+        UUID current = UUID.randomUUID();
+        // Already-scored rows keep the publisher out of this test.
+        for (int i=0; i<5; i++) {
+            db.update("""
+                INSERT INTO events(id,vendor_id,amount,currency,created_at,result)
+                VALUES (?,?,?,?,?::timestamptz,'{}'::jsonb)
+                """, i==4 ? current : UUID.randomUUID(),vendor,new int[]{10,30,1000,500,40}[i],
+                i==2 ? "EUR" : "USD", "2025-01-" + new String[]{"01","08","09","10","10"}[i]+" 0"+i+":00:00+00");
+        }
+        assertEquals(new RiskModel.History(2,2,2,9,true), stream.history(current));
+    }
+
     @Test void invoiceAndVelocity() throws Exception {
         var http = RestClient.create("http://localhost:" + port + "/api");
         String clause = "Invoices above INR 50000 must list a purchase order.";
@@ -179,6 +196,8 @@ class PipelineTest {
             await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
                 var result = http.get().uri("/events/" + payment.id()).retrieve().body(JsonNode.class);
                 assertEquals(expected, result.at("/risk/count60s").asInt(0));
+                assertEquals(0, result.at("/risk/modelInputs/earlierCount").asInt(-1));
+                assertEquals("mx-cook-v1", result.at("/risk/modelVersion").asString());
                 if (expected == 5) {
                     assertTrue(result.at("/risk/flags").toString().contains("HIGH_VELOCITY"));
                     assertTrue(result.at("/risk/flags").toString().contains("AMOUNT_SPIKE"));

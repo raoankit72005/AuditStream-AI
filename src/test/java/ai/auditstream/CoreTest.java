@@ -14,15 +14,16 @@ class CoreTest {
         assertThrows(ResponseStatusException.class, () -> InvoiceReader.read(new byte[0], false));
     }
 
-    @Test void modelRespondsToVelocityAndSpike() throws Exception {
+    @Test void pythonAndJavaScoringAgree() throws Exception {
         try (var model = new RiskModel()) {
-            assertTrue(model.predict(1, 1, 4).probability() < 0.7);
-            var spike = model.predict(8, 10, 4);
-            assertTrue(spike.probability() > 0.7);
-            assertTrue(spike.anomaly() > spike.threshold());
-            var s = spike.shap();
-            double margin = s.baseLogOdds() + s.velocity() + s.amountRatio() + s.coldStart();
-            assertEquals(spike.probability(), 1/(1+Math.exp(-margin)), 1e-5);
+            var metrics = new tools.jackson.databind.ObjectMapper().readTree(Files.readString(Path.of("ml/metrics.json")));
+            var prediction = model.predict(new RiskModel.History(4,2,7,60,true));
+            assertEquals(metrics.at("/xgboost/example").asDouble(), prediction.supplierScore(), 1e-6);
+            assertEquals(metrics.at("/vae/example").asDouble(), prediction.anomaly(), 1e-6);
+            assertEquals(metrics.at("/xgboost/threshold").asDouble(), prediction.supplierThreshold(), 1e-6);
+            var s = prediction.shap();
+            double margin = s.baseLogOdds()+s.earlierCount()+s.relativeAmount()+s.gapDays()+s.spanDays()+s.wholeUnits();
+            assertEquals(prediction.supplierScore(), 1/(1+Math.exp(-margin)), 1e-5);
         }
     }
 

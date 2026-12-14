@@ -54,3 +54,4 @@ CREATE TABLE IF NOT EXISTS goods_receipts (
     items jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS grn_po ON goods_receipts(purchase_order);
+CREATE INDEX IF NOT EXISTS vendor_history ON events(vendor_id,currency,created_at);
