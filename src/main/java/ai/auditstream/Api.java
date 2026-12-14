@@ -7,6 +7,7 @@ import java.util.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.JsonNode;
+import org.springframework.http.ResponseEntity;
 import static ai.auditstream.Contracts.*;
 import static org.springframework.http.HttpStatus.*;
 
@@ -27,15 +28,23 @@ class Api {
     }
 
     @PostMapping("/invoices")
-    @ResponseStatus(ACCEPTED)
-    JsonNode upload(@RequestParam("file") MultipartFile file) throws IOException, NoSuchAlgorithmException {
+    ResponseEntity<?> upload(@RequestParam("file") MultipartFile file,
+                             @RequestParam(defaultValue = "false") boolean handwritten,
+                             @RequestPart(required = false) Invoice reviewed) throws IOException, NoSuchAlgorithmException {
         byte[] bytes = file.getBytes();
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        UUID id = ledger.existing(digest).orElseGet(() -> {
-            var invoice = ai.extract(bytes);
-            return ledger.save(digest, invoice, ai.audit(invoice));
-        });
-        return ledger.get(id);
+        var previous = ledger.existing(digest);
+        if (previous.isPresent()) return ResponseEntity.accepted().body(ledger.get(previous.get()));
+        var input = InvoiceReader.read(bytes, handwritten);
+        Invoice invoice = reviewed == null ? ai.extract(input) : reviewed;
+        if (input.review() && reviewed == null) {
+            return ResponseEntity.ok(Map.of("status", "REVIEW_REQUIRED", "draft", invoice,
+                    "method", handwritten ? "VISION" : "OCR"));
+        }
+        require(input.review() || reviewed == null, "Reviewed fields only apply to scans and images");
+        invoice.validate();
+        UUID id = ledger.save(digest, invoice, ai.audit(invoice));
+        return ResponseEntity.accepted().body(ledger.get(id));
     }
 
     @PostMapping("/events")

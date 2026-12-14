@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Invoice review · AuditStream AI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#15273b;font:16px/1.5 system-ui}
+main{max-width:760px;margin:auto;padding:30px 16px}header{font-weight:750;color:#006859}
+section,form{background:white;border:1px solid #dae2e6;border-radius:15px;padding:24px;margin:18px 0}
+h1,h2{margin:0 0 10px;letter-spacing:-.04em}h2{font-size:21px}p,summary{color:#53677c}
+input:not([type=checkbox]){display:block;width:100%;padding:10px;border:1px solid #b5c4cb;border-radius:7px;margin-top:4px;font:inherit}
+label{display:block;margin:14px 0;font-weight:550}
+button{cursor:pointer;border:0;padding:12px 18px;background:#006859;color:white;font:inherit;border-radius:9px;font-weight:600}
+button:disabled{opacity:.55}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+#status{font-weight:600}summary{cursor:pointer}img{max-width:100%;max-height:360px}
+</style>
+<main>
+<header>AuditStream AI</header>
+<form id="upload">
+<h1>Review an invoice</h1>
+<p>Upload one upright PDF, JPG or PNG up to 5 MB. Use fictional or redacted invoices for this local demo.</p>
+<details><summary>First run? Add a sample policy</summary>
+<p>Demo section 4.2 requires a purchase order number above ₹50,000.</p>
+<button type="button" id="seed">Index sample policy</button></details>
+<label>Invoice file<input type="file" id="file" required accept="application/pdf,image/jpeg,image/png"></label>
+<img id="preview" hidden alt="Invoice preview">
+<label><input type="checkbox" id="hand"> Handwritten or mixed handwriting</label>
+<p>Scans and images need your confirmation. Searchable PDFs go directly to audit.</p>
+<button>Read invoice</button>
+</form>
+<div id="status" role="status"></div>
+<form id="review" hidden>
+<h2>Check the extracted fields</h2>
+<p>Compare every field against the original. Correct any misread digits, dates or missing values.</p>
+<div id="fields"></div>
+<button>Confirm and audit</button>
+</form>
+<section id="result" hidden><h2>Audit response</h2><pre id="output"></pre></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const labels={vendor:'Vendor',number:'Invoice number',date:'Date',amount:'Total amount',currency:'Currency code',purchaseOrder:'Purchase order (optional)',description:'Description'};
+let url;
+function reset(){
+  $('review').hidden=$('result').hidden=true;
+  $('status').textContent='';
+}
+$('file').onchange=()=>{
+  reset();
+  if(url) URL.revokeObjectURL(url);
+  const file=$('file').files[0];
+  $('preview').hidden=true;
+  if(file?.type.startsWith('image/') && file.size<=5242880){
+    $('preview').src=url=URL.createObjectURL(file);
+    $('preview').hidden=false;
+  }
+};
+$('hand').onchange=reset;
+async function run(task){
+  const controls=document.querySelectorAll('button,input');
+  controls.forEach(x=>x.disabled=true);
+  $('status').textContent='Processing locally…';
+  try{await task()}catch(e){$('status').textContent=e.message}
+  finally{controls.forEach(x=>x.disabled=false)}
+}
+async function api(path,options){
+  const response=await fetch('/api/'+path,options);
+  const data=await response.json();
+  if(!response.ok) throw Error(data.detail||data.message||'Request failed. Check the application logs.');
+  return data;
+}
+$('seed').onclick=()=>run(async()=>{
+  await api('policies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    source:'Demo procurement manual',section:'4.2',body:'Every invoice above INR 50000 must display a purchase order number.'})});
+  $('status').textContent='Sample policy indexed.';
+});
+function submit(reviewed){
+  const file=$('file').files[0];
+  if(!file || file.size>5242880){$('status').textContent='Choose a file up to 5 MB.';return}
+  const body=new FormData();
+  body.append('file',file);
+  body.append('handwritten',$('hand').checked);
+  if(reviewed) body.append('reviewed',new Blob([JSON.stringify(reviewed)],{type:'application/json'}));
+  run(async()=>{
+    let data=await api('invoices',{method:'POST',body});
+    if(data.status==='REVIEW_REQUIRED'){
+      $('status').textContent='Draft ready. No event has been created.';
+      $('fields').replaceChildren();
+      for(const [key,title] of Object.entries(labels)){
+        const label=document.createElement('label'),input=document.createElement('input');
+        label.textContent=title;
+        input.name=key;input.required=key!=='purchaseOrder';
+        if(key==='date') input.type='date';
+        if(key==='amount'){input.type='number';input.min='0.01';input.step='0.01'}
+        if(key==='currency') input.pattern='[A-Z]{3}';
+        input.value=data.draft[key]??'';
+        label.append(input);$('fields').append(label);
+      }
+      $('review').hidden=false;
+      $('review').scrollIntoView({behavior:'smooth'});
+      return;
+    }
+    $('review').hidden=true;
+    $('result').hidden=false;
+    $('status').textContent='Audit saved. Waiting for risk score…';
+    $('output').textContent=JSON.stringify(data,null,2);
+    for(let i=0;data.status==='PENDING'&&i<30;i++){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      data=await api('events/'+data.id);
+    }
+    $('status').textContent=data.status==='SCORED'?'Scored. Review the policy findings and risk flags.':'Still pending. Resubmit this file to check again.';
+    $('output').textContent=JSON.stringify(data,null,2);
+  });
+}
+$('upload').onsubmit=e=>{e.preventDefault();reset();submit()};
+$('review').onsubmit=e=>{e.preventDefault();submit(Object.fromEntries(new FormData(e.target)))};
+</script>
+</html>

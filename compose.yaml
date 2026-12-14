@@ -59,7 +59,7 @@ services:
         condition: service_healthy
     environment:
       OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["/bin/sh", "-ec", "ollama pull qwen2.5:7b && ollama pull nomic-embed-text"]
+    entrypoint: ["/bin/sh", "-ec", "ollama pull qwen2.5:7b && ollama pull nomic-embed-text && ollama pull qwen2.5vl:7b"]
   app:
     build: .
     environment:

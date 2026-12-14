@@ -42,7 +42,9 @@ class PipelineTest {
                 float[] vector = new float[768];
                 vector[0] = 1;
                 response = Map.of("model", model, "embeddings", List.of(vector));
-            } else if (model.equals("qwen2.5:7b") && input.path("format").isObject()) {
+            } else if ((model.equals("qwen2.5:7b") ||
+                    (model.equals("qwen2.5vl:7b") && input.at("/messages/1/images/0").asString("").length() > 100))
+                    && input.path("format").isObject()) {
                 boolean extraction = input.toString().contains("Extract a single invoice");
                 Object output = extraction
                     ? new Contracts.Invoice("Meridian Office Supplies", "INV-042", "2026-11-01",
@@ -70,7 +72,7 @@ class PipelineTest {
         if (stub != null) stub.stop(0);
     }
 
-    @Test void invoiceAndVelocity() throws IOException {
+    @Test void invoiceAndVelocity() throws Exception {
         var http = RestClient.create("http://localhost:" + port + "/api");
         String clause = "Invoices above INR 50000 must list a purchase order.";
         http.post().uri("/policies").contentType(APPLICATION_JSON)
@@ -96,6 +98,30 @@ class PipelineTest {
             assertTrue(result.at("/risk/flags").toString().contains("HIGH_VALUE_INR"));
             assertTrue(result.at("/risk/modelScore").isNumber());
         });
+        for (boolean handwriting : new boolean[]{false, true}) {
+            var scan = new LinkedMultiValueMap<String, Object>();
+            var image = ScanTest.picture(handwriting ? "png" : "jpg");
+            // Preserve a unique file digest when reusing the integration database.
+            var unique = new java.io.ByteArrayOutputStream();
+            unique.write(image);
+            unique.write(UUID.randomUUID().toString().getBytes());
+            scan.add("file", new ByteArrayResource(unique.toByteArray()) {
+                @Override public String getFilename() { return "scan"; }
+            });
+            String uri = "/invoices?handwritten=" + handwriting;
+            var draft = http.post().uri(uri).contentType(MULTIPART_FORM_DATA)
+                    .body(scan).retrieve().body(JsonNode.class);
+            assertEquals("REVIEW_REQUIRED", draft.get("status").asString());
+            assertEquals(handwriting ? "VISION" : "OCR", draft.get("method").asString());
+            assertFalse(draft.has("id"));
+            var corrected = new Contracts.Invoice("Meridian Office Supplies", "NEW-43", "2026-11-01",
+                    java.math.BigDecimal.valueOf(130000), "INR", "", "Office chairs");
+            scan.add("reviewed", corrected);
+            var accepted = http.post().uri(uri).contentType(MULTIPART_FORM_DATA)
+                    .body(scan).retrieve().body(JsonNode.class);
+            assertEquals(130000, accepted.get("amount").asInt());
+            assertEquals("NEW-43", accepted.at("/invoice/number").asString());
+        }
         String vendor = UUID.randomUUID().toString();
         for (int i = 1; i <= 5; i++) {
             var payment = new Contracts.Payment(UUID.randomUUID(), vendor,

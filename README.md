@@ -1,10 +1,10 @@
 # AuditStream AI
 
-A Java 21 and Spring Boot 4 backend for invoice review and asynchronous payment risk scoring. A searchable PDF becomes a normalized invoice, a set of policy findings with verbatim source sections, and a tracked risk event. Direct payments enter the same scoring pipeline without invoking an LLM.
+A Java 21 and Spring Boot 4 backend for invoice review and asynchronous payment risk scoring. A PDF or invoice photo becomes a normalized invoice, a set of policy findings with verbatim source sections, and a tracked risk event. Direct payments enter the same scoring pipeline without invoking an LLM.
 
 ## Run locally
 
-Install Docker with Compose v2 and Python 3 for the demo. Allocate enough memory for a local 7B model alongside the database, Kafka and Java (start with 16 GB available to Docker). The first start downloads several GB. The default setup runs on CPU.
+Install Docker with Compose v2 and Python 3 for the demo. Allocate enough memory for local text and vision models alongside the database, Kafka and Java (start with 16 GB available to Docker). The first start downloads Qwen 2.5 7B, Qwen 2.5 VL 7B and nomic-embed-text. The default setup runs on CPU.
 
 ```sh
 git clone https://github.com/raoankit72005/AuditStream-AI.git
@@ -25,12 +25,29 @@ The script indexes clause 4.2 of a fictional procurement manual and uploads [INV
 
 Use `docker compose logs pull-models ollama` for model downloads, `docker compose ps -a` for startup failures, and `docker compose down` to stop. The one-shot model puller should exit with status 0. Keep the same .env password for existing database volumes. To restart, use `docker compose up -d`. Only the API port is published, on loopback.
 
+## Upload scans, photos and handwriting
+
+Open [the local upload page](http://127.0.0.1:8080/) after startup. On a fresh installation expand **First run** and click **Index sample policy**. Use fictional or redacted documents.
+
+1. Choose one upright JPG, PNG or PDF. Use clear images, even lighting and one invoice per upload. Select **Handwritten or mixed handwriting** for handwritten content, even if the PDF has a text layer.
+2. Click **Read invoice**. The app reads embedded PDF text and uses local English Tesseract OCR for printed images or pages with fewer than 40 text characters. Handwriting mode sends page images directly to local Qwen 2.5 VL instead. Handwriting recognition is best effort. Use this mode for unreliable PDF text layers too.
+3. For images, OCR pages and handwriting, compare the draft against the original. Check vendor, total, date, currency, invoice and PO numbers carefully. Correct mistakes before clicking **Confirm and audit**. The first draft creates no event. Text-only PDFs continue straight to audit.
+4. Inspect the returned policy findings and risk flags. Repeat uploads of an already saved file return the existing result.
+
+For API clients send multipart field `file` with optional `handwritten=true`. HTTP 200 with `status=REVIEW_REQUIRED` contains a draft. Resend the identical file and mode with an additional `reviewed` part of type `application/json` containing the checked draft fields (vendor, number, date, amount, currency, purchaseOrder and description). HTTP 202 includes the event ID.
+
+```sh
+curl -F file=@receipt.jpg -F handwritten=true http://localhost:8080/api/invoices
+# Save only the corrected draft object in checked.json
+curl -F file=@receipt.jpg -F handwritten=true -F 'reviewed=@checked.json;type=application/json' http://localhost:8080/api/invoices
+```
+
 ## HTTP API
 
 | Method | Route | Body and behavior |
 | --- | --- | --- |
 | POST | /api/policies | JSON source, section and body. Upserts one section with up to 1,000 characters. |
-| POST | /api/invoices | Multipart file. Extraction and review run synchronously. Returns 202 with event ID and findings. |
+| POST | /api/invoices | Multipart file. Extraction and review run synchronously. Returns 200 for review or 202 with event ID and findings. |
 | POST | /api/events | JSON payment with client UUID. Returns 202. Reuse the UUID for retries. |
 | GET | /api/events/{id} | Poll for PENDING or SCORED. Includes risk and optional invoice. |
 | GET | /actuator/health | Basic service health. Run the demo to exercise model inference. |
@@ -44,7 +61,7 @@ curl -H 'Content-Type: application/json' -d '{"id":"22b34cc6-5b6b-409f-bf6f-81f1
 curl http://localhost:8080/api/events/22b34cc6-5b6b-409f-bf6f-81f12949ece8
 ```
 
-Amounts must be positive with at most two decimal places. Currency uses three uppercase letters. A conflicting retry returns 409. An identical PDF returns its original event and policy snapshot even if policies subsequently change. PDFs must be unencrypted with a text layer, at most 5 MB, 10 pages and 6,000 extracted characters. No OCR is included. Index at least one policy before uploading.
+Amounts must be positive with at most two decimal places. Currency uses three uppercase letters. A conflicting retry returns 409. An identical PDF returns its original event and policy snapshot even if policies subsequently change. Maximum file size is 5 MB. PDFs must be unencrypted with up to 10 pages. Extracted text is limited to 6,000 characters. JPEG and PNG images must be at most 25 megapixels and 12,000 pixels on either side. Index at least one policy before uploading.
 
 ## How it works
 
@@ -55,7 +72,7 @@ Amounts must be positive with at most two decimal places. Currency uses three up
 
 ## Build and test
 
-Use Java 21 and Maven 3.9. Run `mvn clean package` for the executable JAR and offline unit tests once dependencies are cached. The optional integration test uses an embedded Kafka broker and an HTTP test double for Ollama. It requires **dedicated disposable** PostgreSQL 16 with pgvector and Redis instances. It writes data and processes pending rows. Never point it at a live database.
+Use Java 21, Maven 3.9 and Tesseract with English language data on PATH. Docker installs OCR dependencies automatically. Run `mvn clean package` for the executable JAR and offline unit tests once dependencies are cached. The optional integration test uses an embedded Kafka broker and an HTTP test double for Ollama. It requires **dedicated disposable** PostgreSQL 16 with pgvector and Redis instances. It writes data and processes pending rows. Never point it at a live database.
 
 ```sh
 docker run -d --name audit-test-db -p 127.0.0.1:5432:5432 -e POSTGRES_USER=audit -e POSTGRES_PASSWORD=test -e POSTGRES_DB=audit pgvector/pgvector:pg16
@@ -66,7 +83,7 @@ DB_PASSWORD=test PIPELINE_TEST=true mvn clean package
 docker rm -f audit-test-db audit-test-redis
 ```
 
-The integration test exercises HTTP requests, real PDF parsing, structured model calls against a stub, both retrieval paths, Kafka consumption, Redis features, embedded ONNX inference, and replay handling. Run the Compose demo separately to evaluate real model output.
+The integration test exercises HTTP requests, real PDF parsing, Tesseract OCR, scan confirmation, structured text and vision model calls against a stub, both retrieval paths, Kafka consumption, Redis features, embedded ONNX inference, and replay handling. Run the Compose demo separately to evaluate real model output.
 
 ## Rebuild the demo model
 

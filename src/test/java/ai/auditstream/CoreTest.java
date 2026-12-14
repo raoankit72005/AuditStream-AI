@@ -9,9 +9,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CoreTest {
     @Test void pdfTextAndInvalidInput() throws Exception {
-        var text = Intelligence.readPdf(Files.readAllBytes(Path.of("demo/invoice.pdf")));
+        var text = InvoiceReader.read(Files.readAllBytes(Path.of("demo/invoice.pdf")), false).text();
         assertTrue(text.contains("INV-042"));
-        assertThrows(ResponseStatusException.class, () -> Intelligence.readPdf(new byte[0]));
+        assertThrows(ResponseStatusException.class, () -> InvoiceReader.read(new byte[0], false));
     }
 
     @Test void modelRespondsToVelocityAndSpike() throws Exception {
