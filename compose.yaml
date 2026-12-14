@@ -64,6 +64,8 @@ services:
     build: .
     environment:
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      AUDIT_ADMIN_PASSWORD: ${AUDIT_ADMIN_PASSWORD:-}
+      SECURE_COOKIES: ${SECURE_COOKIES:-false}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/audit
       SPRING_DATA_REDIS_HOST: redis
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092

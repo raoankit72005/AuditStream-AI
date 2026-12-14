@@ -1,28 +1,83 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Invoice review · AuditStream AI</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#15273b;font:16px/1.5 system-ui}
-main{max-width:760px;margin:auto;padding:30px 16px}header{font-weight:750;color:#006859}
-section,form{background:white;border:1px solid #dae2e6;border-radius:15px;padding:24px;margin:18px 0}
-h1,h2{margin:0 0 10px;letter-spacing:-.04em}h2{font-size:21px}p,summary{color:#53677c}
-input:not([type=checkbox]){display:block;width:100%;padding:10px;border:1px solid #b5c4cb;border-radius:7px;margin-top:4px;font:inherit}
-label{display:block;margin:14px 0;font-weight:550}
-button{cursor:pointer;border:0;padding:12px 18px;background:#006859;color:white;font:inherit;border-radius:9px;font-weight:600}
-button:disabled{opacity:.55}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
-#status{font-weight:600}summary{cursor:pointer}img{max-width:100%;max-height:360px}
-select{width:100%;font:inherit;padding:10px}.line{display:flex;gap:6px;margin:8px 0}.line input{min-width:0}
-.light,.line button{color:#006859;background:#e5f2ed}#summary{display:grid;gap:12px}
-#summary div{background:#f2f6f7;padding:12px;border-radius:8px;overflow-wrap:anywhere}
-</style>
+<title>AuditStream AI</title>
+<link rel="icon" href="/assets/mark.svg">
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
+<script src="/assets/documents.js" defer></script>
+</head>
+<body>
+<div id="login" hidden>
+  <div id="hero">
+    <div class="brand"><img src="/assets/mark.svg" alt="">AuditStream <small>AI</small></div>
+    <div><span class="eyebrow">Procurement intelligence</span><h1>Every invoice.<br>Every check.<br><em>One workspace.</em></h1></div>
+    <svg viewBox="0 0 700 320" id="waves" aria-hidden="true"></svg>
+  </div>
+  <div class="center">
+    <form id="signin">
+      <img src="/assets/mark.svg" alt="AuditStream" width="44">
+      <h1>Welcome back</h1><p>Sign in to your AuditStream workspace.</p>
+      <label>Username<input required name="username" autocomplete="username" placeholder="Enter your username" maxlength="40"></label>
+      <label>Password<span class="password"><input required type="password" name="password" autocomplete="current-password" placeholder="Enter your password"><button type="button" class="icon" id="reveal" aria-label="Show password" data-icon="eye"></button></span></label>
+      <div id="loginError" role="alert"></div>
+      <button class="wide">Sign in <i data-icon="arrow-right"></i></button>
+      <p class="hint">Need access? Contact your workspace administrator.</p>
+    </form>
+  </div>
+</div>
+<div id="app" hidden>
+<aside id="rail">
+  <div class="brand"><img src="/assets/mark.svg" alt="">AuditStream <small>AI</small></div>
+  <nav>
+    <small>Workspace</small>
+    <a href="#overview" data-icon="layout-dashboard">Overview</a>
+    <a href="#records" data-icon="receipt-text">Transactions</a>
+    <a href="#queue" data-icon="clipboard-check">Review queue <b id="backlog"></b></a>
+    <small>Documents</small>
+    <a href="#invoice" data-icon="scan-line" class="write">Upload invoice</a>
+    <a href="#procurement" data-icon="files" class="write">Procurement</a>
+    <a href="#policies" data-icon="file-text">Policy library</a>
+    <small class="admin">Administration</small>
+    <a href="#team" data-icon="users" class="admin">Team access</a>
+    <a href="#activity" data-icon="history" class="admin">Activity log</a>
+  </nav>
+  <div class="bottom">
+    <a href="#account" data-icon="settings">Account settings</a>
+    <div class="profile"><span class="avatar" id="avatar"></span><div><strong id="username"></strong><div id="role"></div></div><button data-icon="log-out" class="icon" id="signout" aria-label="Sign out" title="Sign out"></button></div>
+  </div>
+</aside>
+<button id="shade" aria-label="Close menu" hidden></button>
 <main>
-<header>AuditStream AI</header>
-<section>
-<details id="setup"><summary>Prepare a policy, purchase order or goods receipt</summary>
-<p>Save documents in order before auditing the invoice. Match SKU names exactly across documents.</p>
-<label>Document type<select id="kind"><option value="manual">Policy manual</option><option value="orders">Purchase order</option><option value="receipts">Goods receipt</option></select></label>
+<header><button class="icon" id="menu" data-icon="menu" aria-label="Menu"></button><span>Workspace</span><i data-icon="chevron-right"></i><b id="crumb"></b>
+<div class="grow"></div><span class="sync" id="sync">Connecting</span><button class="icon" id="refresh" title="Refresh" aria-label="Refresh" data-icon="refresh-cw"></button><a href="#queue" aria-label="Review queue" data-icon="bell" class="icon"></a>
+</header>
+<div class="wrap">
+<div class="heading"><div><h1 id="title"></h1><p id="subtitle"></p></div>
+<div class="row"><label class="period" id="period" data-icon="calendar-days"><select id="days" aria-label="Reporting window"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select></label>
+<a class="btn write" id="new" href="#invoice" data-icon="plus">New invoice</a></div></div>
+<div id="error" role="alert"></div>
+<section id="overview" hidden>
+<div class="metrics" id="metrics"></div>
+<div class="charts">
+<article><div class="between"><h2>Audit volume</h2><div class="legend"><span>All records</span><span>Flagged</span></div></div>
+<div id="plot"></div></article>
+<article><h2>Review status</h2><div id="ring"></div></article>
+</div>
+</section>
+<article id="ledger" hidden>
+<div class="between" id="recent"><h2>Recent transactions</h2><a href="#records" class="text" data-icon="arrow-up-right">View all</a></div>
+<div id="filters" class="between">
+<label data-icon="search"><input id="search" type="search" placeholder="Vendor, invoice or event ID" aria-label="Search transactions" maxlength="120"></label>
+<select id="state" aria-label="Review status"><option value="">All statuses</option><option value="OPEN">Needs review</option><option value="PENDING">Pending</option><option value="CLEAR">Clear</option><option value="RESOLVED">Resolved</option></select>
+<button class="secondary" id="csv" data-icon="download">Export page</button>
+</div>
+<div class="scroll"><table><thead><tr><th>Reference</th><th>Vendor</th><th>Received</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="between" id="pages"><span id="pageinfo"></span><div class="row"><button class="secondary" id="prev" data-icon="chevron-left">Previous</button><button class="secondary" id="next">Next <i data-icon="chevron-right"></i></button></div></div>
+</article>
+<section id="procurement" hidden><article><h2>Document intake</h2><label>Document type<select id="kind"><option class="admin" value="manual">Policy manual</option><option value="orders">Purchase order</option><option value="receipts">Goods receipt</option></select></label>
 <label id="sourceLabel">Manual name<input id="source" placeholder="Procurement 2026"></label>
 <label>Document file<input type="file" id="attachment" accept=".pdf,.png,.jpg,.jpeg"></label>
 <button id="extract">Import PDF manual</button>
@@ -36,12 +91,11 @@ select{width:100%;font:inherit;padding:10px}.line{display:flex;gap:6px;margin:8p
 <button id="save">Save record</button>
 </div>
 <pre id="notice" role="status"></pre>
-</details>
-</section>
-<form id="upload">
-<h1>Review an invoice</h1>
+</article></section>
+<section id="invoice" hidden><form id="upload">
+<h2>Invoice document</h2>
 <p>Upload one upright PDF, JPG or PNG up to 5 MB. Use fictional or redacted invoices for this local demo.</p>
-<details><summary>First run? Add a sample policy</summary>
+<details class="admin"><summary>First run? Add a sample policy</summary>
 <p>Demo section 4.2 requires a purchase order number above ₹50,000.</p>
 <button type="button" id="seed">Index sample policy</button></details>
 <label>Invoice file<input type="file" id="file" required accept="application/pdf,image/jpeg,image/png"></label>
@@ -61,171 +115,17 @@ select{width:100%;font:inherit;padding:10px}.line{display:flex;gap:6px;margin:8p
 </form>
 <section id="result" hidden><h2>Audit response</h2><div id="summary"></div><p>New scores use Mexican procurement contracts and Cook County payments. Neither score establishes invoice fraud. Check the underlying documents before acting.</p>
 <details><summary>Full API response</summary><pre id="output"></pre></details></section>
-</main>
-<script>
-const $=id=>document.getElementById(id);
-const labels={vendor:'Vendor',number:'Invoice number',date:'Date',amount:'Total amount',currency:'Currency code',purchaseOrder:'Purchase order (optional)',description:'Description'};
-let url;
-function reset(){
-  $('review').hidden=$('result').hidden=true;
-  $('status').textContent='';
-}
-$('file').onchange=()=>{
-  reset();
-  if(url) URL.revokeObjectURL(url);
-  const file=$('file').files[0];
-  $('preview').hidden=true;
-  if(file?.type.startsWith('image/') && file.size<=5242880){
-    $('preview').src=url=URL.createObjectURL(file);
-    $('preview').hidden=false;
-  }
-};
-$('hand').onchange=reset;
-async function run(task,target='status'){
-  const controls=document.querySelectorAll('button,input,select');
-  controls.forEach(x=>x.disabled=true);
-  $(target).textContent='Processing locally…';
-  try{await task()}catch(e){$(target).textContent=e.message}
-  finally{controls.forEach(x=>x.disabled=false)}
-}
-async function api(path,options){
-  const response=await fetch('/api/'+path,options);
-  const data=await response.json();
-  if(!response.ok) throw Error(data.detail||data.message||'Request failed. Check the application logs.');
-  return data;
-}
-$('seed').onclick=()=>run(async()=>{
-  await api('policies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-    source:'Demo procurement manual',section:'4.2',body:'Every invoice above INR 50000 must display a purchase order number.'})});
-  $('status').textContent='Sample policy indexed.';
-});
-function submit(reviewed){
-  const file=$('file').files[0];
-  if(!file || file.size>5242880){$('status').textContent='Choose a file up to 5 MB.';return}
-  const body=new FormData();
-  body.append('file',file);body.append('review','true');
-  body.append('handwritten',$('hand').checked);
-  if(reviewed) body.append('reviewed',new Blob([JSON.stringify(reviewed)],{type:'application/json'}));
-  run(async()=>{
-    let data=await api('invoices',{method:'POST',body});
-    if(data.status==='REVIEW_REQUIRED'){
-      $('status').textContent='Draft ready. No event has been created.';
-      $('fields').replaceChildren();
-      for(const [key,title] of Object.entries(labels)){
-        const label=document.createElement('label'),input=document.createElement('input');
-        label.textContent=title;
-        input.name=key;input.required=key!=='purchaseOrder';
-        if(key==='date') input.type='date';
-        if(key==='amount'){input.type='number';input.min='0.01';input.step='0.01'}
-        if(key==='currency') input.pattern='[A-Z]{3}';
-        input.value=data.draft[key]??'';
-        label.append(input);$('fields').append(label);
-      }
-      $('invoiceLines').replaceChildren();
-      for(const item of data.draft.items??[])addLine('invoiceLines',item);
-      $('review').hidden=false;
-      $('review').scrollIntoView({behavior:'smooth'});
-      return;
-    }
-    $('review').hidden=true;
-    $('result').hidden=false;
-    $('status').textContent='Audit saved. Waiting for risk score…';
-    display(data);
-    for(let i=0;data.status==='PENDING'&&i<30;i++){
-      await new Promise(resolve=>setTimeout(resolve,1000));
-      data=await api('events/'+data.id);
-    }
-    $('status').textContent=data.status==='SCORED'?'Scored. Review the policy findings and risk flags.':'Still pending. Resubmit this file to check again.';
-    display(data);
-  });
-}
-$('upload').onsubmit=e=>{e.preventDefault();reset();submit()};
-$('review').onsubmit=e=>{e.preventDefault();submit({...Object.fromEntries(new FormData(e.target)),items:lines('invoiceLines')})};
-const receipt=()=>$('kind').value==='receipts';
-function addLine(container,item={}){
-  const row=document.createElement('div');
-  row.className='line';
-  for(const [key,title] of [['sku','SKU / name'],['quantity','Quantity'],['unitPrice','Unit price']]){
-    if(container==='lines' && receipt() && key==='unitPrice')continue;
-    const el=document.createElement('input');
-    el.placeholder=title; el.setAttribute('aria-label',title);
-    el.dataset.key=key;el.value=item[key]??'';
-    if(key!=='sku'){el.type='number';el.min=key==='quantity'?1:0;el.step=key==='quantity'?1:.01}
-    el.required=true;row.append(el);
-  }
-  const remove=document.createElement('button');
-  remove.textContent='×';remove.type='button';remove.title='Remove item';
-  remove.onclick=()=>row.remove();row.append(remove);$(container).append(row);
-}
-function lines(id){
-  return Array.from($(id).children,row=>{
-    const line={};
-    for(const input of row.querySelectorAll('input')){
-      if(!input.reportValidity())throw Error('Complete each item.');
-      line[input.dataset.key]=input.type==='number'?Number(input.value):input.value;
-    }
-    return line;
-  });
-}
-function populate(data={}){
-  $('docNumber').value=data.number??'';
-  $('reference').value=data.purchaseOrder??'';
-  $('supplier').value=data.vendor??'';
-  $('currency').value=data.currency??'INR';
-  $('lines').replaceChildren();
-  for(const line of data.items?.length?data.items:[{}])addLine('lines',line);
-}
-$('kind').onchange=()=>{
-  const manual=$('kind').value==='manual';
-  $('sourceLabel').hidden=!manual;$('edit').hidden=manual;
-  $('orderFields').hidden=receipt();$('receiptFields').hidden=!receipt();
-  $('attachment').value='';$('notice').textContent='';
-  $('extract').textContent=manual?'Import PDF manual':'Read draft from file';
-  populate();
-};
-$('add').onclick=()=>addLine('lines');
-$('newLine').onclick=()=>addLine('invoiceLines');
-$('extract').onclick=()=>run(async()=>{
-  const file=$('attachment').files[0];
-  if(!file)throw Error('Select a file first.');
-  const body=new FormData();body.append('file',file);
-  if($('kind').value==='manual'){
-    body.append('source',$('source').value.trim());
-    const data=await api('policies/import',{method:'POST',body});
-    $('notice').textContent=data.chunks+' sections indexed. OCR pages: '+(data.ocrPages.join(', ')||'none')+
-      '\n'+data.sections.map(s=>s.section).join('\n');
-  }else{
-    populate(await api('procurement/draft?type='+$('kind').value,{method:'POST',body}));
-    $('notice').textContent='Review the draft before saving.';
-  }
-},'notice');
-$('save').onclick=()=>run(async()=>{
-  const doc={number:$('docNumber').value.trim(),items:lines('lines')};
-  if(receipt())doc.purchaseOrder=$('reference').value.trim();
-  else Object.assign(doc,{vendor:$('supplier').value,currency:$('currency').value});
-  await api($('kind').value,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(doc)});
-  $('notice').textContent='Saved '+doc.number;
-},'notice');
-function display(data){
-  $('output').textContent=JSON.stringify(data,null,2);
-  const c=data.invoice?.checks,r=data.risk;
-  $('summary').replaceChildren();
-  function pair(name,value){
-    const box=document.createElement('div'),title=document.createElement('strong');
-    title.textContent=name;box.append(title,document.createElement('br'),String(value));$('summary').append(box);
-  }
-  if(c){
-    pair('Three-way match',[c.threeWay.status,...c.threeWay.issues].join(' · '));
-    pair('Possible duplicates',c.duplicates.map(d=>d.number+' ('+(d.similarity*100).toFixed(1)+'% similarity)').join(', ')||'None flagged');
-  }
-  if(r){
-    pair(r.modelVersion==='mx-cook-v1'?'Supplier sanction proxy · XGBoost':'Legacy synthetic score',
-         r.modelScore.toFixed(4)+(r.supplierThreshold!=null?' / threshold '+r.supplierThreshold.toFixed(4):''));
-    if(r.modelInputs)pair('Earlier records for this vendor and currency',r.modelInputs.earlierCount || 'None yet. History-based signals are limited.');
-    if(r.vaeScore!=null)pair('VAE anomaly score',r.vaeScore.toFixed(4)+' / threshold '+r.vaeThreshold.toFixed(4));
-    if(r.shapLogOdds)pair('TreeSHAP · log-odds',Object.entries(r.shapLogOdds).map(([k,v])=>k+' '+v.toFixed(3)).join(' · '));
-    pair('Review flags',r.flags.join(', ')||'None');
-  }
-}
-</script>
-</html>
+</section>
+<section id="policies" hidden><article><div class="between"><h2>Indexed sections</h2><a href="#procurement" class="btn admin" id="import" data-icon="upload">Import policy</a></div><label>Search policies<input id="findPolicy" type="search" placeholder="Search by source, clause or keyword"></label><div id="policylist"></div></article></section>
+<section id="team" hidden>
+<form id="invite"><h2>Create account</h2><label>Username<input name="username" required pattern="[a-z0-9][a-z0-9._\-]{2,39}" autocomplete="off" placeholder="Lowercase letters, digits, dots, hyphens or underscores"></label>
+<label>Role<select name="role"><option value="VIEWER">Viewer · read only</option><option value="AUDITOR">Auditor · upload and review</option></select></label>
+<label>Initial password<input name="password" type="password" minlength="12" required autocomplete="new-password" placeholder="12 characters minimum"></label><button data-icon="plus">Create account</button></form>
+<article><h2>Workspace members</h2><div id="members"></div></article></section>
+<section id="activity" hidden><article><h2>Recent activity</h2><div id="log"></div></article></section>
+<section id="account" hidden><form id="change"><h2>Change password</h2><p>Changing your password signs you out on all devices.</p><label>Current password<input type="password" required name="current" autocomplete="current-password"></label><label>New password<input type="password" required minlength="12" name="replacement" autocomplete="new-password" placeholder="12 characters minimum"></label><button>Update password</button></form></section>
+</div></main>
+<dialog id="drawer"><div class="between"><h2>Transaction details</h2><button id="close" class="icon" data-icon="x" aria-label="Close"></button></div><div id="detail"></div>
+<form id="decision" class="write"><label>Review note<textarea required maxlength="1000" rows="3" placeholder="Record your findings"></textarea></label><button></button></form><div id="reviewError" role="alert"></div></dialog>
+</div>
+</body></html>

@@ -28,11 +28,15 @@ import static org.springframework.http.MediaType.*;
 @EnabledIfEnvironmentVariable(named = "PIPELINE_TEST", matches = "true")
 class PipelineTest {
     @LocalServerPort int port;
+    static final String PASSWORD = System.getenv().getOrDefault("TEST_ADMIN_PASSWORD",UUID.randomUUID().toString());
+    static final String TEST_USER = "test"+UUID.randomUUID().toString().substring(0,10);
+
     static HttpServer stub;
     static final ObjectMapper json = new ObjectMapper();
 
     @DynamicPropertySource
     static void ollama(DynamicPropertyRegistry props) throws IOException {
+        props.add("AUDIT_ADMIN_PASSWORD", () -> PASSWORD);
         stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         stub.createContext("/", exchange -> {
             var input = json.readTree(exchange.getRequestBody());
@@ -91,8 +95,58 @@ class PipelineTest {
         assertEquals(new RiskModel.History(2,2,2,9,true), stream.history(current));
     }
 
+    private RestClient login(String name,String password) {
+        var jar = new java.net.CookieManager(null,java.net.CookiePolicy.ACCEPT_ALL);
+        var client = java.net.http.HttpClient.newBuilder().cookieHandler(jar).build();
+        var builder = RestClient.builder().baseUrl("http://localhost:"+port+"/api")
+                .requestFactory(new org.springframework.http.client.JdkClientHttpRequestFactory(client));
+        var http = builder.build();
+        var csrf = http.get().uri("/session").retrieve().body(JsonNode.class).get("csrf").asString();
+        var form = new LinkedMultiValueMap<String,String>();
+        form.add("username",name);
+        form.add("password",password);
+        http.post().uri("/login").header("X-CSRF-TOKEN",csrf).contentType(APPLICATION_FORM_URLENCODED)
+                .body(form).retrieve().toBodilessEntity();
+        var session = http.get().uri("/session").retrieve().body(JsonNode.class);
+        assertEquals(name,session.get("username").asString());
+        return builder.defaultHeader("X-CSRF-TOKEN",session.get("csrf").asString()).build();
+    }
+
+    @Test void permissionsAndRevocation() {
+        var guest = RestClient.create("http://localhost:"+port+"/api");
+        assertThrows(org.springframework.web.client.HttpClientErrorException.Unauthorized.class,
+                () -> guest.get().uri("/overview").retrieve().toBodilessEntity());
+        assertThrows(org.springframework.web.client.HttpClientErrorException.Forbidden.class,
+                () -> guest.post().uri("/login").retrieve().toBodilessEntity());
+        assertThrows(org.springframework.web.client.HttpClientErrorException.Unauthorized.class,
+                () -> login("admin",UUID.randomUUID().toString()));
+        var admin = login("admin",PASSWORD);
+        admin.post().uri("/team").contentType(APPLICATION_JSON)
+                .body(Map.of("username",TEST_USER,"role","VIEWER","password",PASSWORD)).retrieve().toBodilessEntity();
+        var viewer = login(TEST_USER,PASSWORD);
+        viewer.get().uri("/overview").retrieve().toBodilessEntity();
+        assertThrows(org.springframework.web.client.HttpClientErrorException.Forbidden.class,
+                () -> viewer.get().uri("/team").retrieve().toBodilessEntity());
+        assertThrows(org.springframework.web.client.HttpClientErrorException.Forbidden.class,
+                () -> viewer.post().uri("/events").contentType(APPLICATION_JSON).body("{}").retrieve().toBodilessEntity());
+        var second = login(TEST_USER,PASSWORD);
+        var changed = UUID.randomUUID().toString();
+        second.post().uri("/password").contentType(APPLICATION_JSON)
+                .body(Map.of("current",PASSWORD,"replacement",changed)).retrieve().toBodilessEntity();
+        assertThrows(org.springframework.web.client.HttpClientErrorException.Unauthorized.class,
+                () -> viewer.get().uri("/records").retrieve().toBodilessEntity());
+        var renewed = login(TEST_USER,changed);
+        admin.post().uri("/team/"+TEST_USER).contentType(APPLICATION_JSON)
+                .body(Map.of("enabled",false)).retrieve().toBodilessEntity();
+        assertThrows(org.springframework.web.client.HttpClientErrorException.Unauthorized.class,
+                () -> renewed.get().uri("/records").retrieve().toBodilessEntity());
+        admin.post().uri("/logout").retrieve().toBodilessEntity();
+        assertThrows(org.springframework.web.client.HttpClientErrorException.Unauthorized.class,
+                () -> admin.get().uri("/team").retrieve().toBodilessEntity());
+    }
+
     @Test void invoiceAndVelocity() throws Exception {
-        var http = RestClient.create("http://localhost:" + port + "/api");
+        var http = login("admin", PASSWORD);
         String clause = "Invoices above INR 50000 must list a purchase order.";
         http.post().uri("/policies").contentType(APPLICATION_JSON)
                 .body(new Contracts.Policy("Example", "4.2", clause)).retrieve().toBodilessEntity();
@@ -117,6 +171,12 @@ class PipelineTest {
             assertTrue(result.at("/risk/flags").toString().contains("HIGH_VALUE_INR"));
             assertTrue(result.at("/risk/modelScore").isNumber());
         });
+        for (String decision : List.of("RESOLVED","OPEN")) {
+            http.post().uri("/events/"+id+"/reviews").contentType(APPLICATION_JSON)
+                    .body(Map.of("decision",decision,"note","Checked the original PDF")).retrieve().toBodilessEntity();
+            var records = http.get().uri("/records?q="+id+"&state="+decision).retrieve().body(JsonNode.class);
+            assertEquals(1, records.get("total").asInt());
+        }
         var manual = new LinkedMultiValueMap<String,Object>();
         manual.add("source", "Demo manual");
         manual.add("file", new org.springframework.core.io.FileSystemResource("demo/policy.pdf"));

@@ -55,3 +55,38 @@ CREATE TABLE IF NOT EXISTS goods_receipts (
 );
 CREATE INDEX IF NOT EXISTS grn_po ON goods_receipts(purchase_order);
 CREATE INDEX IF NOT EXISTS vendor_history ON events(vendor_id,currency,created_at);
+
+CREATE TABLE IF NOT EXISTS accounts (
+  username text PRIMARY KEY,
+  password_hash text NOT NULL,
+  role text NOT NULL CHECK(role IN ('ADMIN','AUDITOR','VIEWER')),
+  enabled boolean NOT NULL DEFAULT true,
+  revision integer NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS activity (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  actor text NOT NULL,
+  action text NOT NULL,
+  subject text NOT NULL,
+  recorded timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS reviews (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  event_id uuid REFERENCES events NOT NULL,
+  actor text REFERENCES accounts NOT NULL,
+  decision text NOT NULL CHECK(decision IN ('RESOLVED','OPEN')),
+  note text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS reviews_by_event ON reviews(event_id,id DESC);
+CREATE INDEX IF NOT EXISTS recent_events ON events(created_at DESC,id);
+CREATE OR REPLACE VIEW audit_records AS
+SELECT e.id,e.created_at,e.currency,e.amount,v.name AS vendor,i.number,
+       coalesce((e.result->>'needsReview')::boolean,false) AS flagged,
+       CASE WHEN e.result IS NULL THEN 'PENDING'
+            WHEN last_review.decision IS NOT NULL THEN last_review.decision
+            WHEN (e.result->>'needsReview')::boolean THEN 'OPEN'
+            ELSE 'CLEAR' END AS state
+FROM events e JOIN vendors v ON e.vendor_id=v.id LEFT JOIN invoices i ON i.event_id=e.id
+LEFT JOIN LATERAL (SELECT decision FROM reviews WHERE event_id=e.id ORDER BY id DESC LIMIT 1) last_review ON true;
