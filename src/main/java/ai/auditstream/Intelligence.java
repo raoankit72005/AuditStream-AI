@@ -47,11 +47,13 @@ class Intelligence {
             Use only explicit facts. Return vendor name, invoice number,
             date YYYY-MM-DD, final total amount as a number, uppercase three-letter currency,
             purchaseOrder (empty string if absent), and a short description of goods or services.
+            Extract items with exact SKU (or product name), integer quantity, and unitPrice.
+            Use an empty items array if any line cannot be read completely. Never invent item prices.
             Use empty strings and amount zero for unknown required values.
             """, message, vision ? visionModel : chatModel);
     }
 
-    private <T> T ask(Class<T> type, String instruction, String data) {
+    <T> T ask(Class<T> type, String instruction, String data) {
         return ask(type, instruction, new UserMessage(data), chatModel);
     }
 
@@ -68,7 +70,7 @@ class Intelligence {
         }
     }
 
-    private String vector(String input) {
+    String vector(String input) {
         float[] values = embeddings.embed(input);
         if (values.length != 768) throw new ResponseStatusException(BAD_GATEWAY, "Expected 768 dimensions");
         return Arrays.toString(values);

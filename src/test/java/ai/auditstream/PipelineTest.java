@@ -40,17 +40,19 @@ class PipelineTest {
             Object response;
             if (model.equals("nomic-embed-text")) {
                 float[] vector = new float[768];
-                vector[0] = 1;
+                vector[input.toString().contains("UNRELATED") ? 1 : 0] = 1;
                 response = Map.of("model", model, "embeddings", List.of(vector));
             } else if ((model.equals("qwen2.5:7b") ||
                     (model.equals("qwen2.5vl:7b") && input.at("/messages/1/images/0").asString("").length() > 100))
                     && input.path("format").isObject()) {
                 boolean extraction = input.toString().contains("Extract a single invoice");
+                int count = extraction ? 0 : json.readTree(input.at("/messages/1/content").asString()).path("policies").size();
                 Object output = extraction
                     ? new Contracts.Invoice("Meridian Office Supplies", "INV-042", "2026-11-01",
                         java.math.BigDecimal.valueOf(120000), "INR", "", "Office chairs")
-                    : new Contracts.Review(List.of(new Contracts.Decision(0,
-                        Contracts.Verdict.VIOLATION, "Missing purchase order")));
+                    : new Contracts.Review(java.util.stream.IntStream.range(0,count)
+                            .mapToObj(i -> new Contracts.Decision(i, Contracts.Verdict.VIOLATION,
+                                    "Missing purchase order")).toList());
                 response = Map.of("model", model, "done", true, "message",
                         Map.of("role", "assistant", "content", json.writeValueAsString(output)));
             } else {
@@ -88,7 +90,7 @@ class PipelineTest {
         });
         var invoice = http.post().uri("/invoices").contentType(MULTIPART_FORM_DATA)
                 .body(parts).retrieve().body(JsonNode.class);
-        assertEquals(clause, invoice.at("/invoice/findings/0/citation/body").asString());
+        assertTrue(invoice.at("/invoice/findings").toString().contains(clause));
         var id = invoice.get("id").asString();
         var replay = http.post().uri("/invoices").contentType(MULTIPART_FORM_DATA)
                 .body(parts).retrieve().body(JsonNode.class);
@@ -98,6 +100,25 @@ class PipelineTest {
             assertTrue(result.at("/risk/flags").toString().contains("HIGH_VALUE_INR"));
             assertTrue(result.at("/risk/modelScore").isNumber());
         });
+        var manual = new LinkedMultiValueMap<String,Object>();
+        manual.add("source", "Demo manual");
+        manual.add("file", new org.springframework.core.io.FileSystemResource("demo/policy.pdf"));
+        for (int repeat=0; repeat<2; repeat++) {
+            var indexed = http.post().uri("/policies/import").contentType(MULTIPART_FORM_DATA)
+                    .body(manual).retrieve().body(JsonNode.class);
+            assertEquals(2, indexed.get("chunks").asInt());
+            assertTrue(indexed.at("/sections/1/section").asString().startsWith("PDF p.2"));
+        }
+        String order = UUID.randomUUID().toString();
+        var price = java.math.BigDecimal.valueOf(13000);
+        var orderLines = List.of(new Contracts.Item("CHAIR", 12, price));
+        http.post().uri("/orders").contentType(APPLICATION_JSON)
+                .body(new Contracts.Order(order, order, "INR", orderLines)).retrieve().toBodilessEntity();
+        for (int qty : new int[]{4,6}) {
+            var receipt = new Contracts.Receipt(order + qty, order,
+                    List.of(new Contracts.Item("CHAIR", qty, null)));
+            http.post().uri("/receipts").contentType(APPLICATION_JSON).body(receipt).retrieve().toBodilessEntity();
+        }
         for (boolean handwriting : new boolean[]{false, true}) {
             var scan = new LinkedMultiValueMap<String, Object>();
             var image = ScanTest.picture(handwriting ? "png" : "jpg");
@@ -114,14 +135,40 @@ class PipelineTest {
             assertEquals("REVIEW_REQUIRED", draft.get("status").asString());
             assertEquals(handwriting ? "VISION" : "OCR", draft.get("method").asString());
             assertFalse(draft.has("id"));
-            var corrected = new Contracts.Invoice("Meridian Office Supplies", "NEW-43", "2026-11-01",
-                    java.math.BigDecimal.valueOf(130000), "INR", "", "Office chairs");
+            var corrected = new Contracts.Invoice(order, handwriting ? "NEW-44" : "NEW-43", "2026-11-01",
+                    java.math.BigDecimal.valueOf(130000), "INR", order, "Office chairs",
+                    List.of(new Contracts.Item("CHAIR", 10, price)));
             scan.add("reviewed", corrected);
             var accepted = http.post().uri(uri).contentType(MULTIPART_FORM_DATA)
                     .body(scan).retrieve().body(JsonNode.class);
             assertEquals(130000, accepted.get("amount").asInt());
-            assertEquals("NEW-43", accepted.at("/invoice/number").asString());
+            var checks = accepted.at("/invoice/checks");
+            assertEquals(handwriting ? "MISMATCH" : "MATCHED", checks.at("/threeWay/status").asString());
+            assertEquals(10, checks.at("/threeWay/lines/0/received").asInt());
+            assertTrue(accepted.at("/invoice/findings").toString().contains("Demo manual"));
+            if (handwriting) {
+                assertEquals("NEW-43", checks.at("/duplicates/0/number").asString());
+                assertTrue(checks.at("/threeWay/issues").toString().contains("OVER_RECEIPT"));
+                await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+                    var risk = http.get().uri("/events/" + accepted.get("id").asString())
+                            .retrieve().body(JsonNode.class).path("risk");
+                    assertTrue(risk.path("flags").toString().contains("POSSIBLE_DUPLICATE"));
+                    assertTrue(risk.at("/shapLogOdds/baseLogOdds").isNumber());
+                    assertTrue(risk.path("vaeScore").isNumber());
+                });
+            } else assertTrue(checks.path("duplicates").isEmpty());
         }
+        var unrelated = new LinkedMultiValueMap<String,Object>();
+        unrelated.add("file",new ByteArrayResource(java.util.Arrays.copyOf(content,content.length+2)) {
+            @Override public String getFilename() { return "other.pdf"; }
+        });
+        unrelated.add("reviewed",new Contracts.Invoice(order, "NEW-45", "2026-11-01",
+                java.math.BigDecimal.valueOf(130000), "INR", order, "UNRELATED",
+                List.of(new Contracts.Item("CHAIR", 5, java.math.BigDecimal.valueOf(26000)))));
+        var other = http.post().uri("/invoices?review=true").contentType(MULTIPART_FORM_DATA)
+                .body(unrelated).retrieve().body(JsonNode.class);
+        assertTrue(other.at("/invoice/checks/duplicates").isEmpty());
+        assertTrue(other.at("/invoice/checks/threeWay/issues").toString().contains("PRICE_MISMATCH"));
         String vendor = UUID.randomUUID().toString();
         for (int i = 1; i <= 5; i++) {
             var payment = new Contracts.Payment(UUID.randomUUID(), vendor,

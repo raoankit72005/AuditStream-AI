@@ -17,9 +17,23 @@ final class Contracts {
         }
     }
 
+    record Item(String sku, int quantity, BigDecimal unitPrice) {}
+    record Order(String number, String vendor, String currency, List<Item> items) {}
+    record Receipt(String number, String purchaseOrder, List<Item> items) {}
+
     record Invoice(String vendor, String number, String date, BigDecimal amount,
-                   String currency, String purchaseOrder, String description) {
+                   String currency, String purchaseOrder, String description, List<Item> items) {
+        Invoice {
+            if (items == null) items = List.of();
+        }
+
+        Invoice(String vendor, String number, String date, BigDecimal amount,
+                String currency, String purchaseOrder, String description) {
+            this(vendor, number, date, amount, currency, purchaseOrder, description, List.of());
+        }
+
         void validate() {
+            if (!items.isEmpty()) Procurement.validateItems(items, true);
             new Payment(UUID.randomUUID(), vendor, amount, currency).validate();
             require(valid(number, 100) && valid(description, 600)
                     && purchaseOrder != null && purchaseOrder.length() <= 100, "Incomplete invoice");

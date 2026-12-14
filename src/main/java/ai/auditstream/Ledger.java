@@ -17,7 +17,10 @@ class Ledger {
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
-    Ledger(JdbcTemplate db, ObjectMapper json) {
+    private final Procurement procurement;
+
+    Ledger(JdbcTemplate db, ObjectMapper json, Procurement procurement) {
+        this.procurement = procurement;
         this.db = db;
         this.json = json;
     }
@@ -47,15 +50,17 @@ class Ledger {
     }
 
     @Transactional
-    public UUID save(String digest, Invoice invoice, List<Finding> findings) {
+    public UUID save(String digest, Invoice invoice, List<Finding> findings, String semantic) {
         db.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", digest);
         return existing(digest).orElseGet(() -> {
             UUID id = submit(new Payment(UUID.randomUUID(), invoice.vendor(), invoice.amount(), invoice.currency()));
+            var checks = procurement.check(invoice, id, semantic, findings);
             db.update("""
-                INSERT INTO invoices(event_id,number,issued,purchase_order,description,pdf_sha256,findings)
-                VALUES (?,?,?,?,?,?,?::jsonb)
-                """, id, invoice.number(), LocalDate.parse(invoice.date()), invoice.purchaseOrder(),
-                    invoice.description(), digest, json.writeValueAsString(findings));
+                INSERT INTO invoices(event_id,number,issued,purchase_order,description,pdf_sha256,findings,items,semantic,checks)
+                VALUES (?,?,?,?,?,?,?::jsonb,?::jsonb,?::vector,?::jsonb)
+                """, id, invoice.number(), LocalDate.parse(invoice.date()), Procurement.key(invoice.purchaseOrder()),
+                    invoice.description(), digest, json.writeValueAsString(findings),
+                    json.writeValueAsString(invoice.items()), semantic, json.writeValueAsString(checks));
             return id;
         });
     }
@@ -66,7 +71,7 @@ class Ledger {
               'id',e.id,'vendor',v.name,'currency',currency,'amount',amount,
               'createdAt',created_at,'scoredAt',scored_at,'risk',result,
               'status',CASE WHEN result IS NULL THEN 'PENDING' ELSE 'SCORED' END,
-              'invoice',to_jsonb(i)-'event_id'-'pdf_sha256')::text
+              'invoice',to_jsonb(i)-'event_id'-'pdf_sha256'-'semantic')::text
             FROM events e JOIN vendors v ON v.id=e.vendor_id
             LEFT JOIN invoices i ON i.event_id=e.id WHERE e.id=?
             """, String.class, id);

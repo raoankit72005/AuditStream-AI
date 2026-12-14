@@ -16,8 +16,13 @@ class CoreTest {
 
     @Test void modelRespondsToVelocityAndSpike() throws Exception {
         try (var model = new RiskModel()) {
-            assertTrue(model.predict(1, 1, 4) < 0.7);
-            assertTrue(model.predict(5, 8, 4) > 0.7);
+            assertTrue(model.predict(1, 1, 4).probability() < 0.7);
+            var spike = model.predict(8, 10, 4);
+            assertTrue(spike.probability() > 0.7);
+            assertTrue(spike.anomaly() > spike.threshold());
+            var s = spike.shap();
+            double margin = s.baseLogOdds() + s.velocity() + s.amountRatio() + s.coldStart();
+            assertEquals(spike.probability(), 1/(1+Math.exp(-margin)), 1e-5);
         }
     }
 
@@ -30,6 +35,23 @@ class CoreTest {
                 Intelligence.cite(new Review(List.of(decision, decision)), List.of(policy)));
         assertThrows(ResponseStatusException.class, () ->
                 Intelligence.cite(new Review(List.of(decision)), List.of()));
+    }
+
+    @Test void policyChunksPreservePageAndSection() {
+        var parts = Manuals.split("Rules", 7, "Section 2 Orders\n" + "Rule. ".repeat(300)
+                + "\nSection 3 Receipts\nRequire proof of delivery.");
+        assertTrue(parts.size() >= 3);
+        assertTrue(parts.stream().allMatch(p -> p.section().contains("p.7") && p.body().length() <= 1000));
+        assertTrue(parts.getLast().section().contains("Section 3"));
+        assertTrue(parts.getLast().body().endsWith("proof of delivery."));
+    }
+
+    @Test void rejectAmbiguousItems() {
+        var line = new Item("Desk", 1, java.math.BigDecimal.TEN);
+        assertThrows(ResponseStatusException.class, () -> Procurement.validateItems(
+                List.of(line, new Item(" DESK ", 2, java.math.BigDecimal.ONE)), true));
+        assertThrows(ResponseStatusException.class, () -> Procurement.validateItems(
+                List.of(new Item("Desk", -1, null)), false));
     }
 
     @Test void invalidMoney() {

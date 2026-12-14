@@ -56,11 +56,12 @@ class RiskStream {
     }
 
     record Risk(float modelScore, int count60s, double amountRatio, long priorCount,
+                RiskModel.Shap shapLogOdds, float vaeScore, float vaeThreshold,
                 List<String> flags, boolean needsReview, long inferenceMicros) {}
 
     @KafkaListener(topics = "risk-v1", concurrency = "3")
     @Transactional(rollbackFor = Exception.class)
-    public void score(String message) throws OrtException {
+    public void score(String message) throws OrtException, ml.dmlc.xgboost4j.java.XGBoostError {
         UUID id = UUID.fromString(message);
         var rows = db.queryForList("""
             SELECT vendor_id, amount, currency, EXISTS (
@@ -81,15 +82,22 @@ class RiskStream {
         double ratio = Double.parseDouble(parts[1]);
         long prior = Long.parseLong(parts[2]);
         long start = System.nanoTime();
-        float probability = model.predict(count, ratio, prior);
+        var prediction = model.predict(count, ratio, prior);
         long micros = (System.nanoTime() - start) / 1000;
+        float probability = prediction.probability();
         var flags = new ArrayList<String>();
+        if (prediction.anomaly() > prediction.threshold()) flags.add("VAE_ANOMALY");
+        if (probability >= .7) flags.add("XGBOOST_HIGH_RISK");
+        flags.addAll(db.queryForList("""
+                SELECT jsonb_array_elements_text(checks->'flags') FROM invoices WHERE event_id=?
+                """, String.class, id));
         if (count >= 5) flags.add("HIGH_VELOCITY");
         if (prior >= 3 && ratio >= 4) flags.add("AMOUNT_SPIKE");
         if (Boolean.TRUE.equals(row.get("duplicate"))) flags.add("DUPLICATE_INVOICE_NUMBER");
         if ("INR".equals(row.get("currency")) && amount.compareTo(BigDecimal.valueOf(100000)) >= 0)
             flags.add("HIGH_VALUE_INR");
-        var risk = new Risk(probability, count, ratio, prior, flags, probability >= 0.7 || !flags.isEmpty(), micros);
+        var risk = new Risk(probability, count, ratio, prior, prediction.shap(), prediction.anomaly(),
+                prediction.threshold(), flags, !flags.isEmpty(), micros);
         db.update("UPDATE events SET result=?::jsonb, scored_at=clock_timestamp() WHERE id=?",
                 json.writeValueAsString(risk), id);
     }

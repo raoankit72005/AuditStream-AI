@@ -13,9 +13,31 @@ label{display:block;margin:14px 0;font-weight:550}
 button{cursor:pointer;border:0;padding:12px 18px;background:#006859;color:white;font:inherit;border-radius:9px;font-weight:600}
 button:disabled{opacity:.55}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 #status{font-weight:600}summary{cursor:pointer}img{max-width:100%;max-height:360px}
+select{width:100%;font:inherit;padding:10px}.line{display:flex;gap:6px;margin:8px 0}.line input{min-width:0}
+.light,.line button{color:#006859;background:#e5f2ed}#summary{display:grid;gap:12px}
+#summary div{background:#f2f6f7;padding:12px;border-radius:8px;overflow-wrap:anywhere}
 </style>
 <main>
 <header>AuditStream AI</header>
+<section>
+<details id="setup"><summary>Prepare a policy, purchase order or goods receipt</summary>
+<p>Save documents in order before auditing the invoice. Match SKU names exactly across documents.</p>
+<label>Document type<select id="kind"><option value="manual">Policy manual</option><option value="orders">Purchase order</option><option value="receipts">Goods receipt</option></select></label>
+<label id="sourceLabel">Manual name<input id="source" placeholder="Procurement 2026"></label>
+<label>Document file<input type="file" id="attachment" accept=".pdf,.png,.jpg,.jpeg"></label>
+<button id="extract">Import PDF manual</button>
+<div id="edit" hidden>
+<p>Enter the record manually or edit the extracted draft before saving.</p>
+<label>Document number<input id="docNumber"></label>
+<div id="orderFields"><label>Vendor<input id="supplier"></label><label>Currency<input id="currency" value="INR"></label></div>
+<label id="receiptFields" hidden>Purchase order number<input id="reference"></label>
+<div id="lines"></div>
+<button class="light" id="add">Add item</button>
+<button id="save">Save record</button>
+</div>
+<pre id="notice" role="status"></pre>
+</details>
+</section>
 <form id="upload">
 <h1>Review an invoice</h1>
 <p>Upload one upright PDF, JPG or PNG up to 5 MB. Use fictional or redacted invoices for this local demo.</p>
@@ -25,7 +47,7 @@ button:disabled{opacity:.55}pre{white-space:pre-wrap;overflow-wrap:anywhere;font
 <label>Invoice file<input type="file" id="file" required accept="application/pdf,image/jpeg,image/png"></label>
 <img id="preview" hidden alt="Invoice preview">
 <label><input type="checkbox" id="hand"> Handwritten or mixed handwriting</label>
-<p>Scans and images need your confirmation. Searchable PDFs go directly to audit.</p>
+<p>Confirm the invoice and line items before saving.</p>
 <button>Read invoice</button>
 </form>
 <div id="status" role="status"></div>
@@ -33,9 +55,12 @@ button:disabled{opacity:.55}pre{white-space:pre-wrap;overflow-wrap:anywhere;font
 <h2>Check the extracted fields</h2>
 <p>Compare every field against the original. Correct any misread digits, dates or missing values.</p>
 <div id="fields"></div>
+<h2>Invoice items</h2><div id="invoiceLines"></div>
+<button type="button" class="light" id="newLine">Add item</button>
 <button>Confirm and audit</button>
 </form>
-<section id="result" hidden><h2>Audit response</h2><pre id="output"></pre></section>
+<section id="result" hidden><h2>Audit response</h2><div id="summary"></div><p>Models use synthetic data. Review all findings manually.</p>
+<details><summary>Full API response</summary><pre id="output"></pre></details></section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -56,11 +81,11 @@ $('file').onchange=()=>{
   }
 };
 $('hand').onchange=reset;
-async function run(task){
-  const controls=document.querySelectorAll('button,input');
+async function run(task,target='status'){
+  const controls=document.querySelectorAll('button,input,select');
   controls.forEach(x=>x.disabled=true);
-  $('status').textContent='Processing locally…';
-  try{await task()}catch(e){$('status').textContent=e.message}
+  $(target).textContent='Processing locally…';
+  try{await task()}catch(e){$(target).textContent=e.message}
   finally{controls.forEach(x=>x.disabled=false)}
 }
 async function api(path,options){
@@ -78,7 +103,7 @@ function submit(reviewed){
   const file=$('file').files[0];
   if(!file || file.size>5242880){$('status').textContent='Choose a file up to 5 MB.';return}
   const body=new FormData();
-  body.append('file',file);
+  body.append('file',file);body.append('review','true');
   body.append('handwritten',$('hand').checked);
   if(reviewed) body.append('reviewed',new Blob([JSON.stringify(reviewed)],{type:'application/json'}));
   run(async()=>{
@@ -96,6 +121,8 @@ function submit(reviewed){
         input.value=data.draft[key]??'';
         label.append(input);$('fields').append(label);
       }
+      $('invoiceLines').replaceChildren();
+      for(const item of data.draft.items??[])addLine('invoiceLines',item);
       $('review').hidden=false;
       $('review').scrollIntoView({behavior:'smooth'});
       return;
@@ -103,16 +130,100 @@ function submit(reviewed){
     $('review').hidden=true;
     $('result').hidden=false;
     $('status').textContent='Audit saved. Waiting for risk score…';
-    $('output').textContent=JSON.stringify(data,null,2);
+    display(data);
     for(let i=0;data.status==='PENDING'&&i<30;i++){
       await new Promise(resolve=>setTimeout(resolve,1000));
       data=await api('events/'+data.id);
     }
     $('status').textContent=data.status==='SCORED'?'Scored. Review the policy findings and risk flags.':'Still pending. Resubmit this file to check again.';
-    $('output').textContent=JSON.stringify(data,null,2);
+    display(data);
   });
 }
 $('upload').onsubmit=e=>{e.preventDefault();reset();submit()};
-$('review').onsubmit=e=>{e.preventDefault();submit(Object.fromEntries(new FormData(e.target)))};
+$('review').onsubmit=e=>{e.preventDefault();submit({...Object.fromEntries(new FormData(e.target)),items:lines('invoiceLines')})};
+const receipt=()=>$('kind').value==='receipts';
+function addLine(container,item={}){
+  const row=document.createElement('div');
+  row.className='line';
+  for(const [key,title] of [['sku','SKU / name'],['quantity','Quantity'],['unitPrice','Unit price']]){
+    if(container==='lines' && receipt() && key==='unitPrice')continue;
+    const el=document.createElement('input');
+    el.placeholder=title; el.setAttribute('aria-label',title);
+    el.dataset.key=key;el.value=item[key]??'';
+    if(key!=='sku'){el.type='number';el.min=key==='quantity'?1:0;el.step=key==='quantity'?1:.01}
+    el.required=true;row.append(el);
+  }
+  const remove=document.createElement('button');
+  remove.textContent='×';remove.type='button';remove.title='Remove item';
+  remove.onclick=()=>row.remove();row.append(remove);$(container).append(row);
+}
+function lines(id){
+  return Array.from($(id).children,row=>{
+    const line={};
+    for(const input of row.querySelectorAll('input')){
+      if(!input.reportValidity())throw Error('Complete each item.');
+      line[input.dataset.key]=input.type==='number'?Number(input.value):input.value;
+    }
+    return line;
+  });
+}
+function populate(data={}){
+  $('docNumber').value=data.number??'';
+  $('reference').value=data.purchaseOrder??'';
+  $('supplier').value=data.vendor??'';
+  $('currency').value=data.currency??'INR';
+  $('lines').replaceChildren();
+  for(const line of data.items?.length?data.items:[{}])addLine('lines',line);
+}
+$('kind').onchange=()=>{
+  const manual=$('kind').value==='manual';
+  $('sourceLabel').hidden=!manual;$('edit').hidden=manual;
+  $('orderFields').hidden=receipt();$('receiptFields').hidden=!receipt();
+  $('attachment').value='';$('notice').textContent='';
+  $('extract').textContent=manual?'Import PDF manual':'Read draft from file';
+  populate();
+};
+$('add').onclick=()=>addLine('lines');
+$('newLine').onclick=()=>addLine('invoiceLines');
+$('extract').onclick=()=>run(async()=>{
+  const file=$('attachment').files[0];
+  if(!file)throw Error('Select a file first.');
+  const body=new FormData();body.append('file',file);
+  if($('kind').value==='manual'){
+    body.append('source',$('source').value.trim());
+    const data=await api('policies/import',{method:'POST',body});
+    $('notice').textContent=data.chunks+' sections indexed. OCR pages: '+(data.ocrPages.join(', ')||'none')+
+      '\n'+data.sections.map(s=>s.section).join('\n');
+  }else{
+    populate(await api('procurement/draft?type='+$('kind').value,{method:'POST',body}));
+    $('notice').textContent='Review the draft before saving.';
+  }
+},'notice');
+$('save').onclick=()=>run(async()=>{
+  const doc={number:$('docNumber').value.trim(),items:lines('lines')};
+  if(receipt())doc.purchaseOrder=$('reference').value.trim();
+  else Object.assign(doc,{vendor:$('supplier').value,currency:$('currency').value});
+  await api($('kind').value,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(doc)});
+  $('notice').textContent='Saved '+doc.number;
+},'notice');
+function display(data){
+  $('output').textContent=JSON.stringify(data,null,2);
+  const c=data.invoice?.checks,r=data.risk;
+  $('summary').replaceChildren();
+  function pair(name,value){
+    const box=document.createElement('div'),title=document.createElement('strong');
+    title.textContent=name;box.append(title,document.createElement('br'),String(value));$('summary').append(box);
+  }
+  if(c){
+    pair('Three-way match',[c.threeWay.status,...c.threeWay.issues].join(' · '));
+    pair('Possible duplicates',c.duplicates.map(d=>d.number+' ('+(d.similarity*100).toFixed(1)+'% similarity)').join(', ')||'None flagged');
+  }
+  if(r){
+    pair('XGBoost score',r.modelScore.toFixed(4));
+    if(r.vaeScore!=null)pair('VAE anomaly score',r.vaeScore.toFixed(4)+' / threshold '+r.vaeThreshold.toFixed(4));
+    if(r.shapLogOdds)pair('TreeSHAP · log-odds',Object.entries(r.shapLogOdds).map(([k,v])=>k+' '+v.toFixed(3)).join(' · '));
+    pair('Review flags',r.flags.join(', ')||'None');
+  }
+}
 </script>
 </html>

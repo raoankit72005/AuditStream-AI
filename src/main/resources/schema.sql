@@ -37,3 +37,20 @@ CREATE TABLE IF NOT EXISTS invoices (
   findings jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS invoice_numbers ON invoices(number);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS checks jsonb;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS items jsonb;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS semantic vector(768);
+CREATE INDEX IF NOT EXISTS invoice_dates ON invoices(issued);
+CREATE INDEX IF NOT EXISTS order_ref ON invoices(purchase_order);
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    number text PRIMARY KEY,
+    vendor text NOT NULL,
+    currency char(3) NOT NULL,
+    items jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS goods_receipts (
+    number text PRIMARY KEY,
+    purchase_order text NOT NULL REFERENCES purchase_orders(number),
+    items jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS grn_po ON goods_receipts(purchase_order);

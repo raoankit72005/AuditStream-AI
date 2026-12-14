@@ -100,7 +100,7 @@ final class InvoiceReader {
         }
     }
 
-    private static String ocr(BufferedImage page) throws IOException {
+    static String ocr(BufferedImage page) throws IOException {
         Path dir = Files.createTempDirectory("invoice-");
         Path file = dir.resolve("page.png"), output = dir.resolve("result.txt");
         Process process = null;
